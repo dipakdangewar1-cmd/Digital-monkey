@@ -19,6 +19,10 @@ export default function LeadForm({ onSuccess, presetMessage = "" }: LeadFormProp
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [submitSuccess, setSubmitSuccess] = useState(false);
   const [errorMsg, setErrorMsg] = useState("");
+  const [supabaseFeedback, setSupabaseFeedback] = useState<{
+    saved: boolean;
+    error?: string;
+  } | null>(null);
 
   const professions = [
     "Student",
@@ -74,6 +78,14 @@ export default function LeadForm({ onSuccess, presetMessage = "" }: LeadFormProp
       }
 
       setSubmitSuccess(true);
+      if (data.success) {
+        setSupabaseFeedback({
+          saved: data.savedToSupabase,
+          error: data.supabaseError
+        });
+      } else {
+        setSupabaseFeedback(null);
+      }
       if (onSuccess) {
         onSuccess();
       }
@@ -124,6 +136,44 @@ export default function LeadForm({ onSuccess, presetMessage = "" }: LeadFormProp
             <p className="text-xs sm:text-sm text-gray-500 dark:text-slate-400 max-w-sm mx-auto leading-relaxed font-light">
               We have booked your slot. A Digital Career Counselor will reach out to you within **24 hours** via phone or WhatsApp. Look out for a call!
             </p>
+
+            {supabaseFeedback && !supabaseFeedback.saved && (
+              <div className="mt-4 p-3 bg-amber-50 dark:bg-amber-950/20 border border-amber-500/20 text-amber-800 dark:text-amber-300 rounded-xl text-left text-xs space-y-1.5 max-w-md mx-auto">
+                <span className="font-bold block flex items-center gap-1 text-amber-700 dark:text-amber-400">⚠️ Supabase Configuration Issue</span>
+                <p className="font-light">The lead form was submitted successfully (saved in local backup), but failed to sync to your Supabase tables. Error message:</p>
+                {supabaseFeedback.error ? (
+                  <div className="font-mono text-red-600 dark:text-red-400 bg-red-500/5 p-1.5 rounded border border-red-500/10 text-[11px] overflow-x-auto whitespace-pre-wrap leading-normal">
+                    {supabaseFeedback.error}
+                  </div>
+                ) : (
+                  <div className="font-mono text-amber-700 dark:text-amber-400 bg-amber-500/5 p-1.5 rounded border border-amber-500/10 text-[11px]">
+                    Database connection or table structure not initialized.
+                  </div>
+                )}
+                {supabaseFeedback.error?.toLowerCase().includes("row-level security") || supabaseFeedback.error?.toLowerCase().includes("policy") ? (
+                  <div className="mt-2 p-2.5 bg-blue-500/5 dark:bg-blue-500/10 border border-blue-500/10 dark:border-blue-500/20 rounded-lg text-[11px] space-y-1 text-blue-800 dark:text-blue-300">
+                    <span className="font-bold block text-blue-700 dark:text-blue-400">💡 How to Fix this Row-Level Security (RLS) Error:</span>
+                    <p className="leading-relaxed opacity-90 font-light">
+                      Your <code>leads</code> table exists, but Supabase Row-Level Security (RLS) is blocking submissions. To fix this:
+                    </p>
+                    <ol className="list-decimal list-inside space-y-1 ml-1 mt-1 font-light text-gray-700 dark:text-slate-300 leading-normal">
+                      <li>Go to the <strong className="font-semibold text-blue-600 dark:text-blue-400">Admin Panel</strong> at the top of this website.</li>
+                      <li>Copy the SQL script shown there.</li>
+                      <li>Paste and run it inside your <strong className="font-semibold">Supabase SQL Editor</strong> to disable RLS, which will instantly enable public form submissions!</li>
+                    </ol>
+                  </div>
+                ) : (
+                  <p className="text-[11px] text-gray-500 dark:text-slate-400 mt-1">Please check the <strong>Admin Panel</strong> at the top of the website to run the SQL script to create your <code>leads</code> table and disable Row Level Security (RLS).</p>
+                )}
+              </div>
+            )}
+
+            {supabaseFeedback && supabaseFeedback.saved && (
+              <div className="mt-4 p-3 bg-emerald-50 dark:bg-emerald-950/20 border border-emerald-500/20 text-emerald-800 dark:text-emerald-300 rounded-xl text-left text-xs max-w-md mx-auto">
+                <span className="font-bold block flex items-center gap-1.5 text-emerald-700 dark:text-emerald-400">✨ Saved to your Supabase Table!</span>
+                <p className="font-light mt-0.5 opacity-90">Lead has been successfully written directly into your live <code className="font-mono font-semibold bg-emerald-500/10 px-1 py-0.5 rounded">leads</code> table.</p>
+              </div>
+            )}
             <button
               onClick={() => setSubmitSuccess(false)}
               className="mt-4 px-5 py-2 text-xs font-semibold text-blue-600 dark:text-blue-400 border border-blue-200 dark:border-white/5 rounded-xl hover:bg-blue-50 dark:hover:bg-sophisticated-bg transition-all cursor-pointer"

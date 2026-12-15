@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from "react";
 import { Lead } from "../types";
-import { Download, Search, Trash2, Filter, Mail, Phone, MapPin, Calendar, Briefcase, RefreshCw, Layers } from "lucide-react";
+import { Download, Search, Trash2, Filter, Mail, Phone, MapPin, Calendar, Briefcase, RefreshCw, Layers, Database, AlertTriangle, CheckCircle, Server } from "lucide-react";
 
 export default function AdminPanel() {
   const [leads, setLeads] = useState<Lead[]>([]);
@@ -8,6 +8,13 @@ export default function AdminPanel() {
   const [searchQuery, setSearchQuery] = useState("");
   const [professionFilter, setProfessionFilter] = useState("All");
   const [errorMsg, setErrorMsg] = useState("");
+
+  // Supabase live integration state tracking
+  const [supabaseConnected, setSupabaseConnected] = useState(false);
+  const [fetchedFromSupabase, setFetchedFromSupabase] = useState(false);
+  const [supabaseError, setSupabaseError] = useState("");
+  const [supabaseProjectId, setSupabaseProjectId] = useState("your-project-id");
+  const [sqlCopied, setSqlCopied] = useState(false);
 
   const fetchLeads = async () => {
     setIsLoading(true);
@@ -19,6 +26,12 @@ export default function AdminPanel() {
       }
       const data = await response.json();
       setLeads(data.leads || []);
+      setSupabaseConnected(data.supabaseConnected || false);
+      setFetchedFromSupabase(data.fetchedFromSupabase || false);
+      setSupabaseError(data.supabaseError || "");
+      if (data.supabaseProjectId) {
+        setSupabaseProjectId(data.supabaseProjectId);
+      }
     } catch (error: any) {
       console.error(error);
       setErrorMsg(error.message || "An error occurred while fetching leads.");
@@ -180,6 +193,102 @@ export default function AdminPanel() {
             <span>Export to CSV</span>
           </button>
         </div>
+      </div>
+
+
+
+      {/* Supabase Connection & Setup Status Banner */}
+      <div className="mb-8">
+        {fetchedFromSupabase && !supabaseError ? (
+          <div className="bg-emerald-500/10 border border-emerald-500/20 text-emerald-800 dark:text-emerald-400 p-4 rounded-xl flex items-start gap-3">
+            <CheckCircle className="h-5 w-5 shrink-0 mt-0.5 text-emerald-500" />
+            <div>
+              <span className="font-bold text-sm block flex items-center gap-1.5">
+                Supabase Integration Live & Synced (ID: {supabaseProjectId})
+              </span>
+              <p className="text-xs font-light mt-0.5 opacity-90">
+                All lead submissions are automatically saved and read in real-time from your Supabase project table (<code className="font-mono bg-emerald-500/10 px-1.5 py-0.5 rounded text-[11px] text-emerald-600 dark:text-emerald-300">leads</code>).
+              </p>
+            </div>
+          </div>
+        ) : supabaseConnected ? (
+          <div className="bg-amber-500/10 border border-amber-500/20 text-amber-800 dark:text-amber-400 p-5 rounded-2xl space-y-4 shadow-sm">
+            <div className="flex items-start gap-3">
+              <AlertTriangle className="h-5.5 w-5.5 shrink-0 mt-0.5 text-amber-500" />
+              <div>
+                <span className="font-bold text-sm block text-amber-700 dark:text-amber-400">
+                  {fetchedFromSupabase ? "Supabase Client Blocked by Security Policies (Action Required)" : "Supabase Client Connected (Action Required)"}
+                </span>
+                <p className="text-xs font-light mt-1 opacity-90 leading-relaxed text-gray-600 dark:text-slate-300">
+                  {fetchedFromSupabase 
+                    ? "We can query your table, but new lead submissions are blocked by Row-Level Security (RLS) policies on your Supabase leads table. Please disable RLS or add an insert policy to allow clients to send form entries."
+                    : "Your project client has initialized successfully! However, we could not query the leads table in your database yet. This is because you need to create the table first. We are safely falling back to local file storage cache in the meantime."
+                  }
+                </p>
+                {supabaseError && (
+                  <div className="mt-2.5 p-2 bg-red-500/10 border border-red-500/20 rounded-lg text-xs text-red-700 dark:text-red-400 font-mono">
+                    <span className="font-bold">Latest Error:</span> {supabaseError}
+                  </div>
+                )}
+              </div>
+            </div>
+            
+            <div className="bg-white/50 dark:bg-sophisticated-bg border border-amber-500/10 rounded-xl p-4 space-y-3">
+              <span className="block text-xs font-bold text-gray-700 dark:text-slate-300">Run this SQL code inside your Supabase SQL Editor to activate:</span>
+              <pre className="text-[10px] sm:text-xs font-mono bg-gray-50 dark:bg-sophisticated-card/50 p-3.5 rounded-lg overflow-x-auto text-gray-650 dark:text-slate-300 border border-gray-100 dark:border-white/5 leading-normal">
+{`create table leads (
+  id text primary key,
+  name text not null,
+  email text not null,
+  phone text not null,
+  city text,
+  profession text,
+  message text,
+  created_at timestamptz default now()
+);
+
+-- Disable Row Level Security (RLS) to allow public form submissions
+alter table leads disable row level security;`}
+              </pre>
+              <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 text-xs text-gray-500">
+                <span>Go to <a href="https://supabase.com" target="_blank" rel="noopener noreferrer" className="text-blue-500 hover:underline font-medium">Supabase Dashboard</a> &rarr; Select SQL Editor &rarr; Paste &amp; Run.</span>
+                <button 
+                  type="button"
+                  onClick={() => {
+                    navigator.clipboard.writeText(`create table leads (
+  id text primary key,
+  name text not null,
+  email text not null,
+  phone text not null,
+  city text,
+  profession text,
+  message text,
+  created_at timestamptz default now()
+);
+
+-- Disable Row Level Security (RLS) to allow public form submissions
+alter table leads disable row level security;`);
+                    setSqlCopied(true);
+                    setTimeout(() => setSqlCopied(false), 3000);
+                  }}
+                  className="px-3 py-1.5 bg-amber-500/15 hover:bg-amber-500/25 rounded-lg border border-amber-500/25 text-amber-700 dark:text-amber-400 font-semibold cursor-pointer transition-colors shrink-0 text-xs self-end sm:self-auto"
+                >
+                  {sqlCopied ? "Copied! ✨" : "Copy SQL Script"}
+                </button>
+              </div>
+            </div>
+          </div>
+        ) : (
+          <div className="bg-red-500/10 border border-red-500/20 text-red-800 dark:text-red-400 p-4 rounded-xl flex items-start gap-3">
+            <AlertTriangle className="h-5 w-5 shrink-0 mt-0.5 text-red-500" />
+            <div>
+              <span className="font-bold text-sm block">Supabase Client Offline</span>
+              <p className="text-xs font-light mt-0.5 opacity-90">
+                Please configure <code className="font-mono bg-red-500/10 px-1 py-0.5 rounded">SUPABASE_URL</code> and <code className="font-mono bg-red-500/10 px-1 py-0.5 rounded">SUPABASE_KEY</code> variables in your system environment.
+              </p>
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Summary widgets */}

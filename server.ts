@@ -1,12 +1,65 @@
 import express from "express";
 import path from "path";
 import fs from "fs";
+import dotenv from "dotenv";
 import { GoogleGenAI } from "@google/genai";
 import { createServer as createViteServer } from "vite";
+import { createClient } from "@supabase/supabase-js";
+
+// Load environment variables
+dotenv.config();
 
 const app = express();
 const PORT = 3000;
 const LEADS_FILE = path.join(process.cwd(), "leads.json");
+
+// Retrieve Supabase Credentials from Environment
+const SUPABASE_URL = process.env.SUPABASE_URL;
+const SUPABASE_KEY = process.env.SUPABASE_KEY;
+
+const getSupabaseProjectId = (url: string | undefined) => {
+  if (!url) return "not-configured";
+  try {
+    const parsed = new URL(url);
+    const hostParts = parsed.hostname.split('.');
+    return hostParts[0];
+  } catch {
+    return "not-configured";
+  }
+};
+const SUPABASE_PROJECT_ID = getSupabaseProjectId(SUPABASE_URL);
+
+let supabase: any = null;
+const isPlaceholder = (val: string | undefined) => {
+  if (!val) return true;
+  const lower = val.toLowerCase();
+  return (
+    lower.includes("placeholder") || 
+    lower.includes("your_") || 
+    lower.includes("rovpnmxvtxscvobqnhjo") || 
+    lower.includes("keoqksssddunvzmdbubl") ||
+    lower.includes("insert_") ||
+    val.trim() === ""
+  );
+};
+
+if (SUPABASE_URL && SUPABASE_KEY && !isPlaceholder(SUPABASE_URL) && !isPlaceholder(SUPABASE_KEY)) {
+  try {
+    supabase = createClient(SUPABASE_URL, SUPABASE_KEY, {
+      auth: {
+        persistSession: false
+      }
+    });
+    console.log("Supabase Client initialized with URL:", SUPABASE_URL);
+  } catch (err) {
+    console.error("Failed to initialize Supabase client:", err);
+  }
+} else {
+  console.log("Supabase credentials are not configured or contain placeholder values. Operating in local storage mode.");
+}
+
+// Track the latest database operation errors (e.g. RLS policies, schemas)
+let lastActionError = "";
 
 // Parse JSON payloads
 app.use(express.json());
@@ -52,7 +105,7 @@ if (!fs.existsSync(LEADS_FILE)) {
 // --- API ENDPOINTS ---
 
 // Lead Submission API
-app.post("/api/leads", (req, res) => {
+app.post("/api/leads", async (req, res) => {
   try {
     const { name, email, phone, city, profession, message } = req.body;
     if (!name || !email || !phone) {
@@ -74,30 +127,144 @@ app.post("/api/leads", (req, res) => {
     leads.unshift(newLead);
     writeLeads(leads);
 
-    res.status(201).json({ success: true, lead: newLead });
+    let supabaseSuccess = false;
+    let supabaseErrorMsg = "";
+
+    if (supabase) {
+      try {
+        const { error } = await supabase
+          .from("leads")
+          .insert([
+            {
+              id: newLead.id,
+              name: newLead.name,
+              email: newLead.email,
+              phone: newLead.phone,
+              city: newLead.city,
+              profession: newLead.profession,
+              message: newLead.message,
+              created_at: newLead.createdAt,
+            }
+          ]);
+
+        if (error) {
+          console.log("Supabase insert details:", JSON.stringify(error, null, 2));
+          supabaseErrorMsg = `${error.message || "Error"}${error.details ? " - " + error.details : ""}${error.hint ? " - Hint: " + error.hint : ""}`;
+          lastActionError = supabaseErrorMsg;
+        } else {
+          supabaseSuccess = true;
+          lastActionError = ""; // Clear any previous error on success
+          console.log("Lead successfully inserted into Supabase!");
+        }
+      } catch (err: any) {
+        console.log("Failed to insert lead into Supabase (not an application error):", err);
+        supabaseErrorMsg = err.message || "Unknown error";
+        lastActionError = supabaseErrorMsg;
+      }
+    }
+
+    res.status(201).json({ 
+      success: true, 
+      lead: newLead,
+      savedToSupabase: supabaseSuccess,
+      supabaseError: supabaseErrorMsg
+    });
   } catch (error: any) {
     res.status(500).json({ error: error.message || "Failed to submit lead" });
   }
 });
 
 // Admin Leads Access API
-app.get("/api/leads", (req, res) => {
+app.get("/api/leads", async (req, res) => {
   try {
-    const leads = readLeads();
-    res.json({ leads });
+    let leads = [];
+    let fetchedFromSupabase = false;
+    let supabaseErrorMsg = "";
+
+    if (supabase) {
+      try {
+        const { data, error } = await supabase
+          .from("leads")
+          .select("*")
+          .order("created_at", { ascending: false });
+
+        if (error) {
+          console.log("Supabase fetch details:", JSON.stringify(error, null, 2));
+          supabaseErrorMsg = `${error.message || "Error"}${error.details ? " - " + error.details : ""}`;
+        } else if (data) {
+          leads = data.map((l: any) => ({
+            id: l.id,
+            name: l.name,
+            email: l.email,
+            phone: l.phone,
+            city: l.city,
+            profession: l.profession,
+            message: l.message,
+            createdAt: l.created_at || l.createdAt,
+          }));
+          fetchedFromSupabase = true;
+        }
+      } catch (err: any) {
+        console.log("Failed to fetch leads from Supabase (not an application error):", err);
+        supabaseErrorMsg = err.message || "Unknown error";
+      }
+    }
+
+    // Fallback to local if Supabase is not configured or failed to fetch
+    if (!fetchedFromSupabase) {
+      leads = readLeads();
+    }
+
+    res.json({ 
+      leads,
+      supabaseConnected: !!supabase,
+      fetchedFromSupabase,
+      supabaseProjectId: SUPABASE_PROJECT_ID,
+      supabaseError: lastActionError || supabaseErrorMsg
+    });
   } catch (error: any) {
     res.status(500).json({ error: error.message || "Failed to fetch leads" });
   }
 });
 
 // Lead deletion (for admin management)
-app.delete("/api/leads/:id", (req, res) => {
+app.delete("/api/leads/:id", async (req, res) => {
   try {
     const { id } = req.params;
+    
     const leads = readLeads();
     const filtered = leads.filter((l: any) => l.id !== id);
     writeLeads(filtered);
-    res.json({ success: true, message: "Lead removed successfully" });
+
+    let deletedFromSupabase = false;
+    let supabaseErrorMsg = "";
+
+    if (supabase) {
+      try {
+        const { error } = await supabase
+          .from("leads")
+          .delete()
+          .eq("id", id);
+
+        if (error) {
+          console.log("Supabase delete details:", JSON.stringify(error, null, 2));
+          supabaseErrorMsg = `${error.message || "Error"}${error.details ? " - " + error.details : ""}`;
+        } else {
+          deletedFromSupabase = true;
+          console.log(`Lead ${id} deleted from Supabase.`);
+        }
+      } catch (err: any) {
+        console.log("Failed to delete lead from Supabase (not an application error):", err);
+        supabaseErrorMsg = err.message || "Unknown error";
+      }
+    }
+
+    res.json({ 
+      success: true, 
+      deletedFromSupabase,
+      supabaseError: supabaseErrorMsg,
+      message: "Lead removed successfully" 
+    });
   } catch (error: any) {
     res.status(500).json({ error: error.message || "Failed to delete lead" });
   }
